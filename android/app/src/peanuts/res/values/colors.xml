@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strawberry Native: fundo preto estilo Cherry Native -->
+    <color name="ic_launcher_background">#FF0A0A0C</color>
+</resources>
