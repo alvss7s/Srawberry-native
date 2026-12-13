@@ -103,6 +103,12 @@ public final class InGamePanel {
         rows.add(quickRow);
         int qk = dev.peanuts.PeanutsPrefs.quickKey(a);
         if (qk != 0) quickRow.value(dev.peanuts.ui.QuickButton.name(qk), false);   // the player's own button for it
+        // STRAWBERRY: Menu de Gráficos PC + Bisect ao vivo (dev.strawberry.gfx.StrawberryGraphicsDialog)
+        rows.add(new GameMenu.Item("display", "Gráficos PC (Strawberry)", true, () -> {
+            SidePanel open = one();
+            if (open != null) open.close();
+            menu.close(() -> openStrawberryGraphics(a, id, name));
+        }));
         backupRow = new GameMenu.Item("save-up", "Back up the save", false, () -> backup(a));
         rows.add(backupRow);
         // The game's players as tabs, Settings' Button mapping under each controller's; a change applies when the game is back on screen. The menu closes
@@ -589,6 +595,34 @@ public final class InGamePanel {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** STRAWBERRY: Abre o menu de Gráficos PC com o titleId, nome e env-<titleId>.txt reais do jogo em execução. */
+    private static void openStrawberryGraphics(Activity a, String id, String name) {
+        Game g = game(a);
+        String tid = (g != null && g.titleId != null && !g.titleId.isEmpty() && !"null".equals(g.titleId)) ? g.titleId : id;
+        String gname = (g != null && g.name != null && !g.name.isEmpty() && !"null".equals(g.name)) ? g.name : name;
+        File base = a.getExternalFilesDir(null);
+        if (base == null) base = a.getFilesDir();
+        String envName = (tid != null && !tid.isEmpty() && !"null".equals(tid)) ? ("env-" + tid + ".txt") : "env.txt";
+        File envFile = new File(base, envName);
+        File ctlFile = new File(base, "ctl.txt");
+        dev.strawberry.gfx.StrawberryGraphicsDialog.show(a, tid, gname, envFile, profile -> {
+            try {
+                Native.fpsLimitSet(profile.fpsCap);
+                if (profile.fpsCap == 0 || profile.fpsCap == 30 || profile.fpsCap == 60) {
+                    Native.fpsCapSet(profile.fpsCap);
+                }
+            } catch (UnsatisfiedLinkError | RuntimeException ignored) {}
+            if (!(a instanceof GameActivity) || ((GameActivity) a).live()) {
+                profile.applyLiveCtl(ctlFile);
+            }
+            try {
+                Native.note("[strawberry] gráficos PC salvos (" + envName + "): preset=" + profile.preset.name()
+                        + ", res=" + profile.resolutionPercent + "%, fps=" + profile.fpsCap
+                        + (profile.bisectEnabled ? ", bisect=" + profile.bisectSpec : ""));
+            } catch (UnsatisfiedLinkError | RuntimeException ignored) {}
+        }, null);
     }
 
     /** Share log from the game menu: the game's newest run (this one, so far) or its build, as everywhere (BuildLogUi.shareLog) */

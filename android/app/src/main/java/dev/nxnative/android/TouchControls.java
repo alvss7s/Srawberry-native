@@ -35,6 +35,7 @@ import dev.peanuts.touch.EditorModel;
 import dev.peanuts.touch.GameLayouts;
 import dev.peanuts.touch.LegacyLayout;
 import dev.peanuts.touch.Presets;
+import dev.strawberry.touch.Rdr1MobileLayouts;
 
 /**
  * The on-screen controls over the game's SurfaceView: a virtual Pro Controller drawn by the launcher and driven by the host. The view places each control from the
@@ -88,6 +89,9 @@ final class TouchControls extends View {
     private final long[] buttons = new long[ALL];
     private final float[] cx = new float[ALL], cy = new float[ALL], r = new float[ALL];
     private final String[] label = new String[ALL];
+    // STRAWBERRY:RDR1_TOUCH_WATERMARK
+    private final String[] watermarkGlyph = new String[ALL];
+    private Rdr1MobileLayouts.Mode rdr1Mode;
     private final boolean[] held = new boolean[ALL];   // Home and Capture pressed now (the host knows nothing of them)
     private final java.util.HashMap<Integer, Integer> ownPtr = new java.util.HashMap<>();   // a finger on Home or Capture: the control
     /** What Home and Capture do (GameActivity: the game menu, a picture of the game) */
@@ -436,6 +440,7 @@ final class TouchControls extends View {
             String gm = titleId == null ? null : prefs().getString(ControllerSettings.gameKey(right ? "stick_r" : "stick_l", titleId), null);   // the game's own: over any layout's
             smode[right ? 1 : 0] = StickFloat.mode(gm != null ? gm : c.mode);
         }
+        if (rdr1Mode != null) smode[1] = StickFloat.HIDDEN;   // STRAWBERRY: right-half touch-drag camera for RDR1
         sticksRead = sticksNow();
         float[][] at = ControlsDoc.place(shifted(list, w >= h), w, h, d, !placed);
         n = 0;
@@ -446,8 +451,14 @@ final class TouchControls extends View {
                 int k = ControlsDoc.STICK.equals(c.kind) ? STICK : ControlsDoc.DPAD.equals(c.kind) ? DPAD : ControlsDoc.HOME.equals(c.kind) ? HOME
                         : ControlsDoc.CAPTURE.equals(c.kind) ? CAPTURE : BUTTON;
                 int sh = c.id.equals("zl") || c.id.equals("l") || c.id.equals("zr") || c.id.equals("r") ? SHAPE_SHOULDER : SHAPE_ROUND;
-                int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], ControlsDoc.label(c));
-                if (j >= 0) src[j] = i;
+                Object sbLabel = c.extra.get("sb_label");
+                String dispLabel = sbLabel instanceof String ? (String) sbLabel : ControlsDoc.label(c);
+                int j = add(k, c.bits(), c.id.equals("stick_r") ? 1 : 0, sh, at[0][i], at[1][i], at[2][i], dispLabel);
+                if (j >= 0) {
+                    src[j] = i;
+                    Object sbWm = c.extra.get("sb_wm");
+                    watermarkGlyph[j] = sbWm instanceof String ? (String) sbWm : null;
+                }
             }
             if (pass == 0) nHost = n;
         }
@@ -518,8 +529,68 @@ final class TouchControls extends View {
      * This screen's controls: the editor's while it is open, the game's own, all games', a layout moved in groups before (moved over once the picture is known),
      * or the default
      */
+    /** Strawberry Native: switches the active RDR1 mobile touch layout (A Pé / Cavalo / Combate) and enables right-half touch-drag camera. */
+    void setRdr1Mode(Rdr1MobileLayouts.Mode mode) {
+        if (this.rdr1Mode == mode) return;
+        this.rdr1Mode = mode;
+        if (mode != null) note("strawberry: RDR1 mobile layout -> " + mode.label + " (right-half touch-drag camera active)");
+        if (getWidth() > 0 && getHeight() > 0) relayout();
+        invalidate();
+    }
+
+    private static List<ControlsDoc.Control> buildRdr1Controls(Rdr1MobileLayouts.Mode mode) {
+        List<ControlsDoc.Control> out = new ArrayList<>();
+        ControlsDoc.Control ls = ControlsDoc.control("stick_l", 0.14f, 0.78f);
+        ls.mode = "floating";
+        ls.size = 1.0f;
+        out.add(ls);
+        ControlsDoc.Control rs = ControlsDoc.control("stick_r", 0.78f, 0.70f);
+        rs.mode = "hidden";
+        rs.size = 1.0f;
+        out.add(rs);
+        int extraIdx = 1;
+        for (Rdr1MobileLayouts.ButtonSpec spec : Rdr1MobileLayouts.layoutFor(mode)) {
+            String press = mapSwitchWatermarkToPress(spec.switchWatermark);
+            if (press == null) continue;
+            boolean isKnownId = ControlsDoc.kindOf(press) != null;
+            String id = isKnownId ? press : ("extra" + (extraIdx++));
+            ControlsDoc.Control c = ControlsDoc.control(id, spec.nx, spec.ny);
+            c.presses = new ArrayList<>(Arrays.asList(press));
+            c.size = spec.scale;
+            c.shown = true;
+            c.extra.put("sb_label", spec.mobileAction);
+            c.extra.put("sb_wm", spec.switchWatermark);
+            out.add(c);
+        }
+        return out;
+    }
+
+    private static String mapSwitchWatermarkToPress(String glyph) {
+        if (glyph == null) return null;
+        switch (glyph) {
+            case "A": return "a";
+            case "B": return "b";
+            case "X": return "x";
+            case "Y": return "y";
+            case "L": return "l";
+            case "R": return "r";
+            case "ZL": return "zl";
+            case "ZR": return "zr";
+            case "L3": return "l3";
+            case "R3": return "r3";
+            case "−": case "-": return "minus";
+            case "+": return "plus";
+            case "↑": return "up";
+            case "↓": return "down";
+            case "←": return "left";
+            case "→": return "right";
+            default: return null;
+        }
+    }
+
     private List<ControlsDoc.Control> controls(int w, int h, float u) {
         if (editor != null) { placed = true; return editor.controls(); }
+        if (rdr1Mode != null) { placed = true; source = "strawberry RDR1 (" + rdr1Mode.label + ")"; return buildRdr1Controls(rdr1Mode); }
         List<ControlsDoc.Control> cs = GameLayouts.screen(game, doc, prof, gameKey != null && !(editing && !forGame));
         if (cs != null) { placed = true; source = game != null && cs == game.screens.get(prof) ? "placed for this game" : "placed by the player"; return cs; }
         if (legacy != null) {
@@ -1285,7 +1356,7 @@ final class TouchControls extends View {
                 for (int k = 0; k < 4; k++) dir[k] = (pressed[i] & dirs[k]) != 0;
                 painter.dpad(c, cx[i], cy[i], r[i], dir, rgb, ControlsDoc.CROSS.equals(list.get(src[i]).style));
             } else if (kind[i] == HOME || kind[i] == CAPTURE) painter.icon(c, cx[i], cy[i], r[i], kind[i] == HOME, held[i], rgb);
-            else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0, rgb);
+            else painter.button(c, list.get(src[i]).id, cx[i], cy[i], r[i], label[i], watermarkGlyph[i], shape[i] == SHAPE_SHOULDER, pressed[i] != 0, rgb);
         }
     }
 

@@ -14,7 +14,7 @@ nxGames.each { g ->
 }
 // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for nxGames instead of one compiled-in pair per title.
 // Each title still needs its own runtime profile data (dm/peanuts/profile/gen_runtime_profile.py), packed into assets below, not a compiled header.
-def nxGenericHost = providers.gradleProperty('nxGenericHost').getOrElse(providers.gradleProperty('nxApp').getOrElse('') == 'peanuts' ? 'true' : 'false') == 'true'   // PEANUTS: on by default for the Peanuts app; -PnxGenericHost=false gives one host per title
+def nxGenericHost = providers.gradleProperty('nxGenericHost').getOrElse((providers.gradleProperty('nxApp').getOrElse('') in ['peanuts', 'strawberry']) ? 'true' : 'false') == 'true'   // PEANUTS: on by default for the Peanuts app; -PnxGenericHost=false gives one host per title
 // The mod libraries (android/host/CMakeLists.txt): one CMake target pn_mod_<name> per folder of dm/mods, packed beside libnxhost.so; the host opens one only for a gate it serves (dm/host/hle_mod.c)
 def nxModLibs = (file('../../dm/mods').listFiles() ?: []).findAll { it.isDirectory() }.collect { "pn_mod_${it.name}".toString() }.sort()
 // -PnxApp=<suffix> builds another test app, dev.nxnative.android.<suffix> ("Peanuts Native <suffix>", or -PnxLabel), beside the test app: one game's bring-up (-PnxApp=mkw) installs
@@ -24,7 +24,7 @@ if (nxApp && !(nxApp ==~ /[a-z][a-z0-9]*/)) throw new GradleException("nxApp mus
 // PEANUTS: -PnxRelease=true (with -PnxApp=peanuts) builds the Peanuts Native release: not debuggable, signed with the release key named by the environment
 // (NX_SIGN_STORE, NX_SIGN_ALIAS, NX_SIGN_PASS; the key never lives in this repository), so an update installs over it and adb cannot run-as into the user's keys; give -PnxVersion=X.Y.Z for the update check
 def nxRelease = providers.gradleProperty('nxRelease').getOrElse('false') == 'true'
-if (nxRelease && nxApp != 'peanuts') throw new GradleException('nxRelease builds the Peanuts Native release: give -PnxApp=peanuts')
+if (nxRelease && !(nxApp in ['peanuts', 'strawberry'])) throw new GradleException('nxRelease builds the Peanuts Native or Strawberry Native release: give -PnxApp=peanuts or -PnxApp=strawberry')
 def nxVersion = providers.gradleProperty('nxVersion').getOrElse('0.1-bringup')
 // PEANUTS: without -PnxVersionCode a version X.Y.Z or X.Y.Z.W (a "-<suffix>" after it ignored) gives X*10^7 + Y*10^5 + Z*10^2 + W, which rises with every release and
 // hotfix (peanuts-docs/project/RELEASING.md); any other version (the default 0.1-bringup) keeps 1, so a test app built without a version never goes down
@@ -51,7 +51,7 @@ def nxAppId = providers.gradleProperty('nxAppId').getOrElse(nxApp)   // PEANUTS:
 if (nxAppId && !(nxAppId ==~ /[a-z][a-z0-9]*/)) throw new GradleException("nxAppId must be lower-case letters and digits, not $nxAppId")   // PEANUTS
 // PEANUTS: the release is "Peanuts Native" without -PnxLabel (0.1.11's first APK said "Banana Native peanuts"); any other build of the app "Peanuts Native dev",
 // one beside it "Peanuts Native <its -PnxAppId>" (-PnxAppId=peanutstest: "Peanuts Native peanutstest"), another test app "Peanuts Native <its -PnxApp>"
-def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxRelease ? 'Peanuts Native' : nxApp ? "Peanuts Native ${nxAppId == 'peanuts' ? 'dev' : nxAppId}" : '')
+def nxLabel = providers.gradleProperty('nxLabel').getOrElse(nxApp == 'strawberry' ? 'Strawberry Native' : nxRelease ? 'Peanuts Native' : nxApp ? "Peanuts Native ${nxAppId == 'peanuts' ? 'dev' : nxAppId}" : '')
 // The build tag the launcher shows over the game and in its main screen, and writes as the first line of each game log: branch@commit[+dirty] (no build time: the commit and the signer identify a build)
 def gitOut = { List<String> a -> try { providers.exec { commandLine(['git'] + a); ignoreExitValue = true }.standardOutput.asText.get().trim() } catch (Exception e) { '' } }
 def commit = gitOut(['rev-parse', '--short=12', 'HEAD'])
@@ -62,7 +62,7 @@ def dirty = gitOut(['status', '--porcelain', '--untracked-files=no']) ? '+dirty'
 // The commit stays in each log's "nxnative <version> (<commit>)" line. Empty for any other app
 def peanutsVersionFile = file('../../peanuts/VERSION')
 def peanutsVersion = providers.gradleProperty('nxVersion').getOrElse(peanutsVersionFile.isFile() ? peanutsVersionFile.text.trim() : '0.0.0')
-def nxPeanutsId = nxApp == 'peanuts' ? "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : ''
+def nxPeanutsId = nxApp == 'strawberry' ? "strawberry-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : nxApp == 'peanuts' ? "peanuts-native-${peanutsVersion}" + (nxRelease ? '' : '-dev') : ''
 // Lossless Scaling frame generation (GPL-3.0-or-later, dm/gfx/vk_android/lsfg): in by default, which makes the APK GPL-3.0-or-later; -PnxLsfg=false builds without it (the packer's libdmsh_xlate.so is GPL-3.0-or-later too: android/NOTICE.md)
 def nxLsfg = providers.gradleProperty('nxLsfg').getOrElse('true') != 'false'
 // Preparing the game on the phone (android/ONDEVICE.md): "+ Add game" on a dump without a usable pack offers Prepare, which runs PackService (a foreground service
@@ -509,11 +509,11 @@ android {
                 // run time, instead of a compiled-in pair per title - gated here, not on by default, so the per-title path (today's APK) stays available.
                 if (nxGenericHost) {
                     arguments '-DNX_GENERIC_HOST=ON', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"
-                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))
+                    targets(*(['nxhost', 'nxlaunch', 'nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + ((nxApp in ['peanuts', 'strawberry']) ? ['nximport'] : [])))
                 } else {
                     arguments "-DNX_GAMES=${nxGames.join(',')}", '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON', "-DNX_LSFG=${nxLsfg ? 'ON' : 'OFF'}"
                     // a host and its shim per game, then the custom GPU drivers' loader and hooks (DM_VK_DRIVER)
-                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + (nxApp == 'peanuts' ? ['nximport'] : [])))   // PEANUTS: the importer library
+                    targets(*(nxGames.collectMany { ["nxhost_$it".toString(), "nxlaunch_$it".toString()] } + ['nxadreno', 'hook_impl', 'main_hook'] + nxModLibs + ((nxApp in ['peanuts', 'strawberry']) ? ['nximport'] : [])))   // PEANUTS: the importer library
                 }
             }
         }
@@ -527,6 +527,7 @@ android {
             java.srcDirs += '../../dm/third_party/mistel/java'   // PEANUTS: Mistel's MIT library for .mncf cheat files, shipped unchanged (dm/third_party/mistel/README.md)
         }
         if (nxApp == 'peanuts') { release { res.srcDirs += 'src/peanuts/res' }; debug { res.srcDirs += 'src/peanuts/res' } }   // PEANUTS: peanut icon/background overlay (a build type's res overrides main's by name)
+        if (nxApp == 'strawberry') { release { res.srcDirs += ['src/peanuts/res', 'src/strawberry/res'] }; debug { res.srcDirs += ['src/peanuts/res', 'src/strawberry/res'] } }   // STRAWBERRY: overlay src/strawberry/res on top of src/peanuts/res
         // The service and its permissions, merged over the main manifest (a build type's manifest is an overlay)
         release { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
         debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
@@ -613,7 +614,7 @@ android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/nxext
 tasks.named('preBuild') { dependsOn nxFont }
 
 // ./gradlew apk → out/nxnative-android.apk (-PnxApp=<suffix>: nxnative-android-<suffix>.apk; -PnxRelease=true: peanuts-native-<version>.apk)
-if (nxApp == 'peanuts') {
+if (nxApp in ['peanuts', 'strawberry']) {
     // PEANUTS: an incremental package can retain an entire replaced tools.zip as dead space. Recreate the final archive from its built inputs.
     tasks.matching { it.name == 'packageRelease' }.configureEach { outputs.upToDateWhen { false } }
 }
@@ -621,7 +622,7 @@ tasks.register('apk', Copy) {
     dependsOn 'assembleRelease'
     from(layout.buildDirectory.dir('outputs/apk/release')) { include '*.apk' }
     into layout.projectDirectory.dir('out')
-    rename { nxRelease ? "peanuts-native-${nxVersion}.apk" :   /* PEANUTS: nxRelease */ nxApp ? "nxnative-android-${nxApp}.apk" : 'nxnative-android.apk' }
+    rename { nxRelease ? (nxApp == 'strawberry' ? "strawberry-native-${nxVersion}.apk" : "peanuts-native-${nxVersion}.apk") :   /* PEANUTS: nxRelease */ nxApp == 'strawberry' ? "strawberry-native-${nxVersion}.apk" : nxApp ? "nxnative-android-${nxApp}.apk" : 'nxnative-android.apk' }
 }
 
 // The on-device packer's native side (android/ONDEVICE.md "In the APK"; not with -PnxPackEngine=fake). android/ondevice/build.sh makes its stage on the Mac;

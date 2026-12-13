@@ -1,0 +1,73 @@
+name: Build Strawberry Native APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão do Strawberry Native (ex: 0.2.0-strawberry)'
+        required: false
+        default: '0.2.0-strawberry'
+      pack_engine:
+        description: 'Pack engine (native ou fake para teste rápido de UI)'
+        required: false
+        default: 'native'
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Compilar Strawberry Native (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Instalar Android SDK 36, NDK 28.2 e CMake 3.22.1
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"             "platforms;android-36"             "build-tools;36.0.0"             "ndk;28.2.13676358"             "cmake;3.22.1"
+
+      - name: Preparar stage on-device (quando pack_engine=native)
+        if: ${{ inputs.pack_engine != 'fake' }}
+        run: |
+          if [ -f peanuts/scripts/ondevice-stage.sh ]; then
+            chmod +x peanuts/scripts/ondevice-stage.sh
+            ./peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/ondevice"
+            echo "NX_PACK_STAGE=$RUNNER_TEMP/ondevice/stage" >> "$GITHUB_ENV"
+          else
+            echo "Script ondevice-stage.sh não encontrado; usando modo fake para UI"
+            echo "FORCE_FAKE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compilar APK Strawberry Native
+        working-directory: android/app
+        run: |
+          chmod +x gradlew
+          VER="${{ inputs.version || '0.2.0-strawberry' }}"
+          ENGINE="${{ inputs.pack_engine || 'native' }}"
+          if [ "$FORCE_FAKE" = "true" ]; then ENGINE="fake"; fi
+          ./gradlew apk             -PnxApp=strawberry             -PnxAppId=strawberry             -PnxLabel="Strawberry Native"             -PnxGenericHost=true             -PnxVersion="$VER"             -PnxPackEngine="$ENGINE"
+
+      - name: Publicar APK nos Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrawberryNative-APK
+          path: android/app/out/*.apk
+          retention-days: 30

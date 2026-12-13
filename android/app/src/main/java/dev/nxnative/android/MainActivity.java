@@ -217,6 +217,7 @@ public final class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
+        if (dismissStrawberryQLaunch()) return;   // STRAWBERRY: Back fecha o QLaunch e volta à grade
         if (ReleasePage.back(this)) return;   // the release page over Home
         if (dev.peanuts.ui.SettingsPage.onBack(this)) return;   // PEANUTS: a tablet's Settings: from a section's page back to the tiles of the sections (dev.peanuts.ui.SettingsPage)
         if (advancedOpen) closeAdvanced();
@@ -294,6 +295,12 @@ public final class MainActivity extends Activity {
 
     // PEANUTS begin: FAQ, Settings and the user playing now end Home's bar (dev.peanuts.ui.HomeBar)
     private void headerButtons(LinearLayout bar) {
+        // STRAWBERRY: botão QLaunch estilo Nintendo Switch na barra superior
+        dev.peanuts.ui.HomeBar.Item qlaunchBtn = dev.peanuts.ui.HomeBar.item(this, R.drawable.ic_play, "QLaunch",
+                "Modo QLaunch (Switch)", null, v -> openStrawberryQLaunch());
+        qlaunchBtn.word.setText("QLaunch");
+        qlaunchBtn.word.setVisibility(View.VISIBLE);
+        bar.addView(qlaunchBtn);
         bar.addView(dev.peanuts.ui.HomeBar.item(this, R.drawable.ic_wiki, "FAQ",
                 "Questions and answers", null, v -> openLink(WIKI_URL)));
         bar.addView(dev.peanuts.ui.HomeBar.item(this, R.drawable.ic_settings, "Settings",
@@ -309,7 +316,7 @@ public final class MainActivity extends Activity {
         LinearLayout trailing = dev.peanuts.ui.Library.headerTools(this);
         headerButtons(trailing);
         // PEANUTS end
-        content.addView(dev.peanuts.ui.Library.homeHeader(Ui.header(this, Ui.badge(this, 44), "Peanuts Native", Prefs.buildId(), trailing)));   // the build identifier under the title (Prefs.buildId, the part of the overlay's build tag after the app's name), so a screenshot of Home names its build; Settings › About has the full tag   // PEANUTS: rebrand; homeHeader: the build line is no focus stop
+        content.addView(dev.peanuts.ui.Library.homeHeader(Ui.header(this, Ui.badge(this, 44), "Strawberry Native", Prefs.buildId(), trailing)));   // the build identifier under the title (Prefs.buildId, the part of the overlay's build tag after the app's name), so a screenshot of Home names its build; Settings › About has the full tag   // PEANUTS: rebrand; homeHeader: the build line is no focus stop
         dev.peanuts.ui.BottomScreen.home(this, () -> page(true));   // PEANUTS: bottom screen (dev.peanuts.ui.BottomScreen)
         Ondevice.attach(this, content, content.getChildCount());   // a game being prepared and its progress (hidden when there is none)
         fixGap(content, Ui.GAP);
@@ -442,7 +449,7 @@ public final class MainActivity extends Activity {
                 if (!on) { Prefs.adbControl(this, false); return; }
                 b.setChecked(false);   // stays off until confirmed
                 Ui.confirmDanger(this, "Turn ADB control on?", "While it is on, adb, and any other app on this phone, can add games, start Prepare and install or pick a GPU "
-                        + "driver through Peanuts Native's launcher, without asking you. A GPU driver is code that runs inside the game. Turn it on only while you use adb, then off again.",   // PEANUTS: rebrand
+                        + "driver through Strawberry Native's launcher, without asking you. A GPU driver is code that runs inside the game. Turn it on only while you use adb, then off again.",   // PEANUTS: rebrand
                         "Turn on", () -> { Prefs.adbControl(this, true); b.setChecked(true); });
             });
             help.addView(adb.view);
@@ -458,7 +465,7 @@ public final class MainActivity extends Activity {
         StringBuilder ids = new StringBuilder();   // the games this build includes, so a player can tell whether it has theirs (Profile.missing points here)
         for (Profile p : Profile.all()) ids.append("\n· ").append(p.name).append(" (").append(p.titleId).append(")");
         String basedOn = !BuildConfig.NX_PEANUTS_ID.isEmpty()   // PEANUTS: the fork credits Banana Native and its maker first (a Peanuts build, whatever its -PnxAppId)
-                ? "Peanuts Native is a fork of Banana Native by moceure (GPL-3.0), which is based on nxnative by seedds. Companions run on the Eden Duo runtime. LSFG from Eden (GPL-3.0)."
+                ? "Strawberry Native is a fork of Peanuts Native (igawa6) and Banana Native by moceure (GPL-3.0), based on nxnative by seedds. Companions run on the Eden Duo runtime. LSFG from Eden (GPL-3.0)."
                 : "Based on nxnative by seedds. LSFG from Eden (GPL-3.0).";
         TextView t = Ui.small(this, "Games in this app:" + ids + "\n\n" + basedOn + (BuildConfig.NX_LSFG ? "" : " Built without LSFG."));   // PEANUTS: basedOn above
         t.setTextIsSelectable(true);
@@ -473,7 +480,7 @@ public final class MainActivity extends Activity {
     /** The settings rows' current values (after a dialog, on resume) */
     private void refreshSettings() {
         if (overlayRow == null) return;
-        updateRow.value("Peanuts Native " + Updater.version(this) + (Updater.available(this) ? "" : " · release app only"));   // PEANUTS: rebrand
+        updateRow.value("Strawberry Native " + Updater.version(this) + (Updater.available(this) ? "" : " · release app only"));   // PEANUTS: rebrand
         boolean ov = Prefs.overlay(this);
         if (overlayRow.toggle.isChecked() != ov) overlayRow.toggle.setChecked(ov);
         int n = 0;
@@ -1770,4 +1777,73 @@ public final class MainActivity extends Activity {
     private void pick(String title, String[] items, int cur, java.util.function.IntConsumer set) {
         new dev.peanuts.ui.Sheet(this).setTitle(title).setSingleChoiceItems(items, cur, (d, w) -> { set.accept(w); refreshSettings(); d.dismiss(); }).setNegativeButton("Cancel", null).show();
     }
+
+    // STRAWBERRY begin: QLaunch estilo Nintendo Switch / Eden integrado à biblioteca real
+    private dev.strawberry.qlaunch.QLaunchHomeView qlaunchOverlay;
+
+    void openStrawberryQLaunch() {
+        dismissStrawberryQLaunch();
+        List<Game> current = games.isEmpty() ? Game.load(this) : new ArrayList<>(games);
+        final java.util.Map<String, Game> byId = new java.util.HashMap<>();
+        List<dev.strawberry.qlaunch.QLaunchHomeView.GameTile> tiles = new ArrayList<>();
+        for (Game g : current) {
+            byId.put(g.titleId, g);
+            android.graphics.Bitmap cover = null;
+            File iconFile = new File(dev.peanuts.PeanutsPrefs.iconsDir(this), g.titleId.toUpperCase(Locale.ROOT) + ".png");
+            if (iconFile.isFile()) cover = android.graphics.BitmapFactory.decodeFile(iconFile.getPath());
+            String ver = null;
+            try {
+                Pack pk = Pack.read(new File(g.packDir));
+                if (pk != null && pk.version != null && !pk.version.isEmpty()) ver = pk.version;
+            } catch (IOException | RuntimeException ignored) {}
+            tiles.add(new dev.strawberry.qlaunch.QLaunchHomeView.GameTile(g.titleId, g.name, ver, cover, Game.ready(g)));
+        }
+        qlaunchOverlay = new dev.strawberry.qlaunch.QLaunchHomeView(this, tiles, new dev.strawberry.qlaunch.QLaunchHomeView.Actions() {
+            @Override public void onPlay(dev.strawberry.qlaunch.QLaunchHomeView.GameTile game) {
+                Game target = byId.get(game.titleId);
+                if (target != null) launch(target);
+            }
+            @Override public void onPcGraphics(dev.strawberry.qlaunch.QLaunchHomeView.GameTile game) {
+                Game target = byId.get(game.titleId);
+                File ext = getExternalFilesDir(null);
+                if (ext == null) ext = getFilesDir();
+                File envFile = new File(ext, "env-" + game.titleId + ".txt");
+                dev.strawberry.gfx.StrawberryGraphicsDialog.show(
+                        MainActivity.this,
+                        game.titleId,
+                        target != null ? target.name : game.name,
+                        envFile,
+                        null);
+            }
+            @Override public void onOpenControls() {
+                TouchPage.open(MainActivity.this);
+            }
+            @Override public void onOpenMods() {
+                dismissStrawberryQLaunch();
+                if (!current.isEmpty()) gameSettings(current.get(0));
+                else dev.peanuts.ui.Toasts.makeText(MainActivity.this, "Adicione um jogo primeiro para gerenciar Mods PT-BR.", Toast.LENGTH_SHORT).show();
+            }
+            @Override public void onOpenSettings() {
+                dismissStrawberryQLaunch();
+                page(true);
+            }
+            @Override public void onToggleClassicView() {
+                dismissStrawberryQLaunch();
+            }
+        });
+        qlaunchOverlay.setClickable(true);
+        qlaunchOverlay.setFocusable(true);
+        FrameLayout frame = (FrameLayout) bananas.getParent();
+        frame.addView(qlaunchOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private boolean dismissStrawberryQLaunch() {
+        if (qlaunchOverlay == null) return false;
+        boolean shown = qlaunchOverlay.getParent() instanceof ViewGroup;
+        if (shown) ((ViewGroup) qlaunchOverlay.getParent()).removeView(qlaunchOverlay);
+        qlaunchOverlay = null;
+        return shown;
+    }
+    // STRAWBERRY end
 }

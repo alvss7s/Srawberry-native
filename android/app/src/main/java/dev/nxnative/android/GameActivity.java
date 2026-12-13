@@ -34,6 +34,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import dev.strawberry.touch.Rdr1MobileLayouts;
+
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -68,6 +70,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private String fpsShown;   // the text the top-right view has (Overlay.key): set again only when it changes
     private static Boolean overlayEnv;   // DM_OVERLAY in env.txt: overrides the setting for this run (static: a screen created again keeps it)
     private TouchControls controls;
+    // STRAWBERRY:RDR1_TOUCH_WATERMARK
+    private static final String RDR1_TITLE_ID = "01007820196A6000";
+    private LinearLayout rdr1QuickBar;
     private SurfaceView gameSurface;   // its last frame is kept when the game pauses (GameCapture.keepFrame)
     private SidePanel panel;
     private final HashSet<Integer> pads = new HashSet<>();   // the gamepads with a player: the on-screen controls hide while there is one
@@ -168,8 +173,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         panel.onOpen = this::releaseGameInput;
         // The layout editor needs the whole screen: the panel closes, and Paused (over the controls: its first tap would continue the game) hides while it is open;
         // the game stays paused
-        controls.onEditStart = () -> { panel.close(); InGamePanel.closeOne(); pausedView.setVisibility(View.GONE); };
-        controls.onEditEnd = () -> { if (paused) pausedView.setVisibility(View.VISIBLE); };
+        controls.onEditStart = () -> { panel.close(); InGamePanel.closeOne(); pausedView.setVisibility(View.GONE); if (rdr1QuickBar != null) rdr1QuickBar.setVisibility(View.GONE); };
+        controls.onEditEnd = () -> { if (paused) pausedView.setVisibility(View.VISIBLE); if (rdr1QuickBar != null) rdr1QuickBar.setVisibility(View.VISIBLE); };
         // The panel's handle: an invisible strip along the right edge, from a sixth to a half of the way down (over the HUD rather than the controls), that opens the panel
         // on a swipe in from the edge (a tap goes nowhere: a stray touch near the edge does not open it). Under gesture navigation the system's own Back swipe from that
         // edge opens it too (onBackPressed). The one-time hint (panelHint) says so; TalkBack reads it as a button
@@ -187,7 +192,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         handle.setOnClickListener(v -> panel.open());   // TalkBack's double tap
         root.addView(handle, root.indexOfChild(panel), new FrameLayout.LayoutParams(Math.round(20 * dp), Math.round(140 * dp), Gravity.END | Gravity.TOP));
         // Auto with a gamepad connected, or Off: the handle goes with the controls (Back or a gamepad's Home button opens the panel)
-        controls.onSwitch = v -> handle.setVisibility(v ? View.VISIBLE : View.GONE);
+        controls.onSwitch = v -> { handle.setVisibility(v ? View.VISIBLE : View.GONE); if (rdr1QuickBar != null) rdr1QuickBar.setVisibility(v ? View.VISIBLE : View.GONE); };
         controls.setMode(TouchControls.mode(this, titleId()));   // the game's own Show when it has one
         root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> handle.setTranslationY((b - t) * 0.3f - 70 * dp));
         InGamePanel.attach(this, root, panel);   // PEANUTS: the game menu at the left (dev.peanuts.ingame.GameMenu) and its swipe in from the left edge
@@ -202,6 +207,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         pausedView.setVisibility(View.GONE);
         pausedView.setOnClickListener(v -> unpause());
         root.addView(pausedView, root.indexOfChild(handle), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (RDR1_TITLE_ID.equalsIgnoreCase(titleId())) {
+            controls.setRdr1Mode(Rdr1MobileLayouts.Mode.A_PE);
+            rdr1QuickBar = Rdr1MobileLayouts.createQuickSwitcher(this, Rdr1MobileLayouts.Mode.A_PE, mode -> controls.setRdr1Mode(mode));
+            FrameLayout.LayoutParams rdrLp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            rdrLp.topMargin = Math.round(38 * dp);
+            root.addView(rdr1QuickBar, root.indexOfChild(pausedView), rdrLp);
+            if (TouchControls.mode(this, titleId()) == TouchControls.MODE_OFF) rdr1QuickBar.setVisibility(View.GONE);
+        }
         panelHint(root);
         dev.peanuts.build.ShaderCapture.cover(this, root);   // PEANUTS: internal shader preparation stays behind a progress screen
         root.setOnApplyWindowInsetsListener((v, in) -> { insetOverlay(in); return in; });   // again whenever the insets change (a turn, a fold)

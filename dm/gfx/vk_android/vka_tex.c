@@ -3939,6 +3939,25 @@ static VkSampler sampler_of(const samp_par *p) {
         if (V.minmax) ci.pNext = &red;
         else VRED_ONCE("sampler reduction mode %d not applied: the device has no samplerFilterMinmax", p->reduction);
     } else if (p->reduction) VRED_ONCE("sampler reduction mode %d not applied: not an NVN reduction mode", p->reduction);
+    /* STRAWBERRY: real GPU texture quality (Mipmap LOD Bias) & anisotropy cap for Mali-G57 */
+    {
+        static int sb_init = 0; static float sb_lod_bias = 0.0f; static float sb_max_aniso = 0.0f;
+        if (!sb_init) {
+            sb_init = 1;
+            const char *b = getenv("DM_VK_MIP_LOD_BIAS");
+            if (b && *b) sb_lod_bias = strtof(b, NULL);
+            const char *a = getenv("DM_VK_MAX_ANISO");
+            if (a && *a) sb_max_aniso = strtof(a, NULL);
+        }
+        if (sb_lod_bias > 0.0f && p->cmp_mode != NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE) {
+            ci.mipLodBias += sb_lod_bias;
+            if (ci.minLod < sb_lod_bias && ci.maxLod > sb_lod_bias) ci.minLod = sb_lod_bias;
+        }
+        if (sb_max_aniso >= 1.0f && ci.maxAnisotropy > sb_max_aniso) {
+            ci.maxAnisotropy = sb_max_aniso;
+            if (sb_max_aniso <= 1.0f) ci.anisotropyEnable = VK_FALSE;
+        }
+    }
     VkSampler s = VK_NULL_HANDLE;
     if (vk.vkCreateSampler(V.dev, &ci, NULL, &s)) return VK_NULL_HANDLE;
     g_samp = realloc(g_samp, (size_t)(g_nsamp + 1) * sizeof *g_samp); g_samp[g_nsamp++] = (samp_ent){*p, s};

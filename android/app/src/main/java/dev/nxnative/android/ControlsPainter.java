@@ -15,6 +15,7 @@ import java.util.Map;
 
 import dev.peanuts.touch.Colors;
 import dev.peanuts.touch.SkinZip;
+import dev.strawberry.touch.SwitchWatermarkPainter;
 
 /**
  * The on-screen controls' look, flat and bold: full fills without a white ring, a soft shadow that lifts them off a bright picture, bold labels, − and +
@@ -33,6 +34,9 @@ final class ControlsPainter {
     private final Path path = new Path();
     private final float dp;
     float opacity = 0.7f;
+    // STRAWBERRY:RDR1_TOUCH_WATERMARK
+    private final SwitchWatermarkPainter watermark;
+    boolean switchWatermark = true;
     /** The skin in use: its pictures by slot (SkinZip.SLOTS), or null for none */
     Map<String, Bitmap> skin;
     private final Paint pic = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -40,6 +44,7 @@ final class ControlsPainter {
 
     ControlsPainter(float dp) {
         this.dp = dp;
+        this.watermark = new SwitchWatermarkPainter(dp);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(dp);
         ink.setTextAlign(Paint.Align.CENTER);
@@ -86,10 +91,44 @@ final class ControlsPainter {
 
     private int inkFor(int rgb, boolean held) { return held || Colors.darkInk(rgb) ? argb(0.95f * clear(), DARK_INK) : argb(0.95f * clear(), 0xFFFFFF); }
 
+    /** Maps a control id or short label to its canonical Switch button watermark glyph. */
+    private static String switchGlyphFor(String id, String label) {
+        if (id != null) {
+            switch (id) {
+                case "a": return "A";
+                case "b": return "B";
+                case "x": return "X";
+                case "y": return "Y";
+                case "minus": return "−";
+                case "plus": return "+";
+                case "l": return "L";
+                case "r": return "R";
+                case "zl": return "ZL";
+                case "zr": return "ZR";
+                case "l3": return "L3";
+                case "r3": return "R3";
+            }
+        }
+        if (label != null && !label.isEmpty() && label.length() <= 2) return label;
+        return null;
+    }
+
     /** A round button, or a shoulder's pill (2r wide, 1.24r high); id the control's (its skin picture), rgb its fill (Colors.fill) */
     void button(Canvas c, String id, float x, float y, float r, String label, boolean shoulder, boolean held, int rgb) {
+        button(c, id, x, y, r, label, switchGlyphFor(id, label), shoulder, held, rgb);
+    }
+
+    /** A round button or shoulder pill with an optional Switch watermark glyph (default ON in Strawberry Native). */
+    void button(Canvas c, String id, float x, float y, float r, String label, String switchGlyph, boolean shoulder, boolean held, int rgb) {
+        String wm = switchWatermark ? (switchGlyph != null ? switchGlyph : switchGlyphFor(id, label)) : null;
+        boolean mobileAction = wm != null && label != null && !label.isEmpty() && !label.equals(wm);
         Boolean own = skinned(c, id, x, y, r, shoulder, held);
-        if (own != null) { if (!own) label(c, x, y, held ? r * 0.94f : r, label, shoulder, held, rgb); return; }
+        if (own != null) {
+            float sr = held ? r * 0.94f : r;
+            if (!own) label(c, x, mobileAction ? y - sr * 0.14f : y, sr, label, shoulder, held, rgb, mobileAction);
+            if (wm != null) watermark.drawWatermark(c, x, y, shoulder ? sr * 0.72f : sr, wm, opacity, held);
+            return;
+        }
         if (held) r *= 0.94f;   // a pressed button sinks a little
         base(rgb, held);
         if (shoulder) {
@@ -101,12 +140,13 @@ final class ControlsPainter {
             c.drawCircle(x, y, r, fill);
             c.drawCircle(x, y, r, edge);
         }
-        label(c, x, y, r, label, shoulder, held, rgb);
+        label(c, x, mobileAction ? y - r * 0.14f : y, r, label, shoulder, held, rgb, mobileAction);
+        if (wm != null) watermark.drawWatermark(c, x, y, shoulder ? r * 0.72f : r, wm, opacity, held);
     }
 
     /** A button's label, or − and + drawn as bars */
-    private void label(Canvas c, float x, float y, float r, String label, boolean shoulder, boolean held, int rgb) {
-        float th = shoulder ? r * 0.62f : r * (label.length() > 1 ? 0.56f : 0.82f);
+    private void label(Canvas c, float x, float y, float r, String label, boolean shoulder, boolean held, int rgb, boolean compact) {
+        float th = compact ? r * 0.42f : shoulder ? r * 0.62f : r * (label.length() > 1 ? 0.56f : 0.82f);
         int col = inkFor(rgb, held);
         if (label.equals("−") || label.equals("+")) {   // drawn, not a font glyph, so it stays sharp when small
             float l = (shoulder ? r * 0.62f : r) * 0.40f;
@@ -118,6 +158,11 @@ final class ControlsPainter {
         }
         ink.setColor(col);
         ink.setTextSize(th);
+        if (compact && label.length() > 3) {
+            float maxW = r * (shoulder ? 1.75f : 1.65f);
+            float tw = ink.measureText(label);
+            if (tw > maxW && tw > 0f) ink.setTextSize(th * (maxW / tw));
+        }
         c.drawText(label, x, y - (ink.descent() + ink.ascent()) / 2, ink);
     }
 
